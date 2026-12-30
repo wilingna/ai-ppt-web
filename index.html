@@ -708,7 +708,7 @@
       <div class="upload-icon">＋</div>
       <div class="upload-title">点击或拖拽上传文件</div>
       <div class="upload-formats">支持 PDF · Word (.docx) · Excel (.xlsx/.csv) · 图片 (PNG/JPG) · TXT · Markdown</div>
-      <input type="file" id="file-input" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.md,.png,.jpg,.jpeg,.webp" style="display:none">
+      <input type="file" id="file-input" multiple accept=".pdf,.docx,.xls,.xlsx,.csv,.txt,.md,.png,.jpg,.jpeg,.webp" style="display:none">
     </div>
 
     <div id="file-list"></div>
@@ -879,7 +879,7 @@
   const PROVIDERS = {
     openrouter: {
       url: 'https://openrouter.ai/api/v1/chat/completions',
-      model: 'anthropic/claude-sonnet-4-5',
+      model: '~anthropic/claude-sonnet-latest',
       placeholder: 'sk-or-v1-...',
       keyLabel: 'OpenRouter API Key',
       keyLink: 'https://openrouter.ai/settings/keys',
@@ -888,7 +888,7 @@
     },
     anthropic: {
       url: 'https://api.anthropic.com/v1/messages',
-      model: 'claude-sonnet-4-20250514',
+      model: 'claude-sonnet-5-6',
       placeholder: 'sk-ant-...',
       keyLabel: 'Anthropic API Key',
       keyLink: 'https://console.anthropic.com/settings/keys',
@@ -906,12 +906,18 @@
     document.getElementById('api-key').value = '';
   }
 
+  function textOf(t) {
+    if (!t || !t.trim()) throw new Error('模型没有返回内容，请重试');
+    return t;
+  }
+
   async function callClaude(content, maxTokens) {
     if (currentMode === 'hosted') {
       if (!verifiedCode) throw new Error('请先验证兑换码');
+      if (Array.isArray(content) && content.some(c => c.type !== 'text')) throw new Error('兑换码模式暂不支持图片和 PDF，请粘贴文字，或改用自己的 API Key');
       const textContent = typeof content === 'string' ? content : (Array.isArray(content) ? content.filter(c => c.type === 'text').map(c => c.text).join('\n') : String(content));
       const payload = {
-        model: 'anthropic/claude-sonnet-4-5',
+        model: '~anthropic/claude-sonnet-latest',
         max_tokens: maxTokens,
         messages: [{ role: 'user', content: textContent }]
       };
@@ -924,7 +930,7 @@
       if (data.error) throw new Error(typeof data.error === 'string' ? data.error : JSON.stringify(data.error));
       remainingCount = Math.max(0, remainingCount - 1);
       document.getElementById('remaining-count').textContent = remainingCount;
-      return data.choices[0].message.content;
+      return textOf(data.choices?.[0]?.message?.content);
     }
 
     const apiKey = document.getElementById('api-key').value.trim();
@@ -951,7 +957,7 @@
         throw new Error(err.error?.message || `HTTP ${response.status}`);
       }
       const data = await response.json();
-      return data.choices[0].message.content;
+      return textOf(data.choices?.[0]?.message?.content);
     } else {
       const response = await fetch(p.url, {
         method: 'POST',
@@ -972,7 +978,7 @@
         throw new Error(err.error?.message || `HTTP ${response.status}`);
       }
       const data = await response.json();
-      return data.content[0].text;
+      return textOf(data.content?.filter(b => b.type === 'text').map(b => b.text).join(''));
     }
   }
 
@@ -1086,11 +1092,13 @@
 
   function removeFile(id) { uploadedFiles = uploadedFiles.filter(f => f.id !== id); renderFileList(); }
 
+  function esc(s) { return String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'); }
+
   function renderFileList() {
     document.getElementById('file-list').innerHTML = uploadedFiles.map(f => `
       <div class="file-item ${f.status}">
         <span class="file-icon">${FILE_ICONS[f.ext] || '📎'}</span>
-        <span class="file-name">${f.name}</span>
+        <span class="file-name">${esc(f.name)}</span>
         <span class="file-status">${f.status === 'processing' ? '解析中…' : f.status === 'done' ? '✓ 已就绪' : '⚠ ' + (f.errorMsg || '解析失败')}</span>
         ${f.status !== 'processing' ? `<span class="file-remove" onclick="removeFile('${f.id}')">×</span>` : ''}
       </div>
@@ -1102,22 +1110,19 @@
     const readyFiles = uploadedFiles.filter(f => f.status === 'done');
 
     if (currentMode === 'hosted' || provider !== 'anthropic') {
-      let extraText = '';
+      // 文本类文件已由 getMaterial() 写进 prompt，这里只附加图片和 PDF
       const imageContent = [];
       readyFiles.forEach(f => {
-        if (f.type === 'text') extraText += `\n\n【文件：${f.name}】\n${f.text}`;
-        else if (f.type === 'image') imageContent.push({ type: 'image_url', image_url: { url: `data:${f.mediaType};base64,${f.base64}` } });
-        else if (f.type === 'pdf') extraText += `\n\n【PDF文件：${f.name}（已转为base64，请从文字提示中获取内容）】`;
+        if (f.type === 'image') imageContent.push({ type: 'image_url', image_url: { url: `data:${f.mediaType};base64,${f.base64}` } });
+        else if (f.type === 'pdf') imageContent.push({ type: 'file', file: { filename: f.name, file_data: `data:application/pdf;base64,${f.base64}` } });
       });
-      const fullPrompt = prompt + extraText;
-      if (imageContent.length > 0) return [{ type: 'text', text: fullPrompt }, ...imageContent];
-      return fullPrompt;
+      if (imageContent.length > 0) return [{ type: 'text', text: prompt }, ...imageContent];
+      return prompt;
     }
 
     const parts = [];
     readyFiles.forEach(f => {
-      if (f.type === 'text') parts.push({ type: 'text', text: `【文件：${f.name}】\n${f.text}` });
-      else if (f.type === 'image') parts.push({ type: 'image', source: { type: 'base64', media_type: f.mediaType, data: f.base64 } });
+      if (f.type === 'image') parts.push({ type: 'image', source: { type: 'base64', media_type: f.mediaType, data: f.base64 } });
       else if (f.type === 'pdf') parts.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.base64 } });
     });
     parts.push({ type: 'text', text: prompt });
@@ -1201,7 +1206,7 @@ ${material}
 
     try {
       addLog(1, '请求已发送，等待响应…', 'working');
-      step1Output = await callClaude(messageContent, 2000);
+      step1Output = await callClaude(messageContent, 8000);
       addLog(2, 'Claude 响应成功，解析结果…', 'working');
       document.getElementById('output1-box').value = step1Output;
       document.getElementById('output1-section').classList.add('visible');
@@ -1244,10 +1249,11 @@ ${material}
 - 正文是故事（有场景、有冲突、有数据，但不超过3句话，控制在60字以内）
 - 要点是结论（每条bullet直接说结果，不铺垫，不超过15字）
 
-# 每页执行三步
+# 每页执行四步
 1. **结论先行**：标题直接亮出这页最重要的判断，拒绝"现状分析""问题概述"这类无聊标题
-2. **接地气叙事**：用企业里真实会说的话写核心洞察，有具体场景，有数字，像真实的人在说话
-3. **去AI味**：拒绝"赋能、协同、抓手、生态"，语言自信笃定
+2. **接地气叙事**：用企业里真实会说的话写核心洞察，有具体场景，像真实的人在说话
+3. **不编造**：数字、案例、人名都必须来自大纲；没有就写【待补数据】
+4. **去AI味**：拒绝"赋能、协同、抓手、生态"，语言自信笃定
 
 # 严格按以下 Markdown 格式输出（兼容 Gamma 和 Kimi PPT）
 每一页用以下结构，页间用 --- 分隔：
@@ -1270,7 +1276,7 @@ ${material}
 ${step1Output}`;
 
     try {
-      step2Output = await callClaude(prompt, 8000);
+      step2Output = await callClaude(prompt, 16000);
       document.getElementById('output2-box').value = step2Output;
       document.getElementById('output2-section').classList.add('visible');
       addLog(3, 'Gamma Markdown 生成完成 ✓', 'success');
