@@ -33,7 +33,3 @@ With your own key, your notes go straight to OpenRouter or Anthropic. The key is
 ## License
 
 MIT
-
----
-
-Built by [Wiling](https://github.com/wilingna)

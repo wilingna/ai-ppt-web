@@ -33,7 +33,3 @@ Gamma 能把页面做好看，但决定不了你该讲什么。这个网页先�
 ## License
 
 MIT
-
----
-
-作者：[会灵那](https://github.com/wilingna)
